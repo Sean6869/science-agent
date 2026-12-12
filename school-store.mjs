@@ -24,6 +24,7 @@ const ONLINE_REASONING_POSTTEST_ENABLED=process.env.ONLINE_REASONING_POSTTEST_EN
 const FIXED_POSTTEST_ORDER=Object.freeze(posttestBank.map(question=>question.id).sort((a,b)=>createHash('sha256').update(`xiaoke-posttest-order-v1:${a}`).digest().compare(createHash('sha256').update(`xiaoke-posttest-order-v1:${b}`).digest())));
 export const fixedPosttestQuestions=Object.freeze(FIXED_POSTTEST_ORDER.map(id=>posttestBank.find(question=>question.id===id)));
 const hashToken=t=>createHash('sha256').update(t).digest('hex');
+const generateStudentPassword=()=>String(randomInt(10_000_000,100_000_000));
 export async function passwordHash(password){const salt=randomBytes(16).toString('hex');return `${salt}:${Buffer.from(await scrypt(password,salt,64)).toString('hex')}`;}
 async function matches(password,stored){const [salt,key]=stored.split(':');return timingSafeEqual(Buffer.from(await scrypt(password,salt,64)),Buffer.from(key,'hex'));}
 function fail(message,status=400){const error=new Error(message);error.status=status;throw error;}
@@ -253,8 +254,12 @@ export async function openSchoolStore(filename,bootstrap={}){
   },
   async addStudent(p,actor){validateStudent(p);const duplicate=db.prepare('SELECT * FROM users WHERE username=?').get(p.username);if(duplicate){const owner=manager(actor);if(owner.role==='teacher'&&duplicate.role==='student'){const c=db.prepare('SELECT teacher_id FROM classes WHERE id=?').get(duplicate.class_id);if(c?.teacher_id!==owner.id)fail('账号已存在，但未归属当前教师，请联系管理员在班级归属中核查分配');}fail('账号已存在，请在学生列表中编辑原账号');}const hash=await passwordHash(p.password);return transaction(()=>insertStudent(p,hash,classroom(actor,p)));},
   async resetStudentAccount(id,actor){
-   targetStudent(id,actor);
-   const password=randomBytes(12).toString('base64url'),hash=await passwordHash(password);
+   const current=targetStudent(id,actor);
+   const previousPassword=vault.decrypt(current.credential);
+   let password;
+   do{password=generateStudentPassword();}
+   while(previousPassword===null?await matches(password,current.password):password===previousPassword);
+   const hash=await passwordHash(password);
    return transaction(()=>{const user=targetStudent(id,actor);db.prepare('UPDATE users SET password=?,credential=?,active=1 WHERE id=?').run(hash,vault.encrypt(password),id);db.prepare('DELETE FROM sessions WHERE user_id=?').run(id);return {student:profile(getUser(user.id)),password};});
   },
   clearStudentRecords(id,actor){
@@ -279,7 +284,7 @@ export async function openSchoolStore(filename,bootstrap={}){
   },
   async importStudents(rows,fingerprint,actor,aiEnabled=true){
    if(typeof aiEnabled!=='boolean')fail('请选择有效的权限分组');
-   manager(actor);const prepared=[];for(const row of rows){const password=String(randomInt(10000000,100000000));prepared.push({...row,password,hash:await passwordHash(password)});}
+   manager(actor);const prepared=[];for(const row of rows){const password=generateStudentPassword();prepared.push({...row,password,hash:await passwordHash(password)});}
    return transaction(()=>{let created=0;const batches=Map.groupBy(prepared,row=>row.className);
     for(const [className,batch] of batches){const c=classroom(actor,{className});if(db.prepare('SELECT id FROM imports WHERE class_id=? AND fingerprint=?').get(c.id,fingerprint))continue;
      for(const row of batch){const base=studentAccountBase(row.name);let username=base+'_student',n=2;while(db.prepare('SELECT id FROM users WHERE username=?').get(username))username=base+(n++)+'_student';insertStudent({...row,username,aiEnabled},row.hash,c);created++;}

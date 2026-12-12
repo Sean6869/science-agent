@@ -88,10 +88,31 @@ test('successful model replies are recorded without substituting local answers',
 
 test('teacher can reset a student account and clear learning records without deleting the account',async()=>{
  assert.equal((await request(`/api/teacher/students/${other.user.id}/reset-account`,student,{})).status,403);
+ const previousSession=await store.login('student2','New-password-789');
+ assert.ok(previousSession);
  const reset=await request(`/api/teacher/students/${other.user.id}/reset-account`,teacher,{});assert.equal(reset.status,200);
- const account=await reset.json();assert.equal(account.student.username,'student2');assert.equal(account.password.length>=8,true);
+ const account=await reset.json();assert.equal(account.student.username,'student2');assert.match(account.password,/^[1-9]\d{7}$/);
  assert.equal(await store.login('student2','New-password-789'),null);
+ assert.equal(store.session(previousSession.token),null);
  assert.ok(await store.login('student2',account.password));
+ const resetAgain=await request(`/api/teacher/students/${other.user.id}/reset-account`,teacher,{});
+ assert.equal(resetAgain.status,200);
+ const updated=await resetAgain.json();
+ assert.match(updated.password,/^[1-9]\d{7}$/);
+ assert.notEqual(updated.password,account.password);
+ assert.equal(await store.login('student2',account.password),null);
+ assert.ok(await store.login('student2',updated.password));
+ const classQuery='?class='+updated.student.classId;
+ const list=await request('/api/teacher/student-credentials'+classQuery,teacher);
+ assert.equal(list.status,200);
+ assert.equal((await list.json()).students.find(row=>row.id===other.user.id).password,updated.password);
+ const download=await request('/api/teacher/accounts.xlsx'+classQuery,teacher);
+ assert.equal(download.status,200);
+ const book=new ExcelJS.Workbook();
+ await book.xlsx.load(Buffer.from(await download.arrayBuffer()));
+ const row=book.worksheets[0].getRow(2);
+ assert.equal(row.getCell(4).value,'student2');
+ assert.equal(row.getCell(5).value,updated.password);
  assert.ok(store.scores(student.user.id).length>0);
  assert.ok(store.conversations(student.user.id,100,0,teacher.user).length>0);
  store.startPosttest(teacher.user,student.user.classId);assert.equal(store.posttestStatus(student.user.id).active,true);
