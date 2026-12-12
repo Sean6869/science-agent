@@ -6,7 +6,7 @@ container=xiaoke
 branch=codex/lens-agent-product-design
 repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 health_url=http://127.0.0.1:4173/health
-docker=(sudo docker)
+docker=(docker)
 
 fail() {
   printf '更新中止：%s\n' "$*" >&2
@@ -18,7 +18,10 @@ exec 9>"$(git rev-parse --absolute-git-dir)/xiaoke-update.lock"
 flock -n 9 || fail '已有更新正在进行'
 [[ $(git branch --show-current) == "$branch" ]] || fail "请先切换到 $branch"
 [[ -z $(git status --porcelain) ]] || fail '仓库有本地改动，请先处理'
-sudo -v
+if ! docker info >/dev/null 2>&1; then
+  docker=(sudo docker)
+  "${docker[@]}" info >/dev/null || fail '无法连接 Docker，请检查服务状态和当前账号的 Docker 权限'
+fi
 
 old_id=$("${docker[@]}" inspect --type container --format '{{.Id}}' "$container")
 [[ $("${docker[@]}" inspect --format '{{.State.Running}}' "$old_id") == true ]] ||
@@ -28,8 +31,8 @@ data_dir=$("${docker[@]}" inspect --format '{{if eq (len .Mounts) 1}}{{range .Mo
 expected_port='127.0.0.1:4173'
 [[ $("${docker[@]}" port "$old_id" 4173/tcp) == "$expected_port" ]] ||
   fail "现有小科端口与预期的 $expected_port 不符"
-sudo test -s "$data_dir/school.sqlite" || fail '找不到现有数据库'
-sudo test -s "$data_dir/school.sqlite.credentials.key" || fail '找不到原密码加密密钥'
+"${docker[@]}" exec "$old_id" test -s /data/school.sqlite || fail '找不到现有数据库'
+"${docker[@]}" exec "$old_id" test -s /data/school.sqlite.credentials.key || fail '找不到原密码加密密钥'
 
 git -c http.version=HTTP/1.1 pull --ff-only origin "$branch"
 revision=$(git rev-parse HEAD)
@@ -60,7 +63,7 @@ cleanup() {
         printf '无法隔离新容器，请检查 Docker 状态。备份目录 %s\n' "$backup_dir" >&2
         exit "$result"
       fi
-      printf '可运行 sudo docker logs %s 查看失败原因。\n' "$failed_name" >&2
+      printf '可运行 %s logs %s 查看失败原因。\n' "${docker[*]}" "$failed_name" >&2
     fi
     if [[ $("${docker[@]}" inspect --format '{{.Name}}' "$old_id") != "/$container" ]]; then
       "${docker[@]}" rename "$old_id" "$container" || {
@@ -93,7 +96,7 @@ backup_dir=$(mktemp -d "$backup_root/$(date +%Y%m%d-%H%M%S).XXXXXX")
 previous="xiaoke-previous-${backup_dir##*/}"
 failed_name="xiaoke-failed-${backup_dir##*/}"
 
-sudo -v
+"${docker[@]}" info >/dev/null
 printf '正在切换容器并备份数据到 %s\n' "$backup_dir"
 old_stopped=1
 "${docker[@]}" stop "$old_id" >/dev/null
