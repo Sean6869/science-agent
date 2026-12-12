@@ -87,6 +87,20 @@ Railway 自动注入 `RAILWAY_VOLUME_MOUNT_PATH`。缺少实际挂载卷时应�
 
 重新部署保留卷内记录；删除或更换卷不会迁移数据。会话连续30分钟没有操作即过期；重置账号或密码、停用账号、删除账号使对应会话失效。
 
+## 腾讯云更新
+
+适用于腾讯云上名为 `xiaoke` 的单容器部署。容器须将主机数据目录挂载至 `/data`，且将应用绑定到主机的 `127.0.0.1:4173`。在 Ubuntu 终端以原来克隆仓库的用户执行：
+
+```bash
+cd "$HOME/xiaoke-app"
+git -c http.version=HTTP/1.1 pull --ff-only origin codex/lens-agent-product-design &&
+bash scripts/update-tencent.sh
+```
+
+每次可以用同一组命令，先拿到最新脚本，再由脚本核对分支并拉取代码。脚本先构建镜像，随后暂停服务备份数据库及原密钥，再用同一数据目录和现有小科应用环境变量启动新容器。备份放在 `~/xiaoke-restore/update-backups`，应按敏感数据保管。建议课后执行，切换时短暂无法访问，师生应先提交正在填写的内容。
+
+脚本检查新服务版本和健康状态。失败时尝试启动旧容器。已有数据的变更需要另行判断，遇到包含数据库结构升级的版本，必要时从本次备份恢复到独立目录。成功后可用原网址登录做一次验收。旧容器和备份会保留，请定期检查磁盘空间。
+
 ## 本地验证
 
 安装Node.js 24及pnpm，执行 `pnpm install --frozen-lockfile`。复制 `.env.example` 为 `.env.local` 并填写管理员凭据，默认数据目录 `./data` 已忽略。

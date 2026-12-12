@@ -1,1 +1,2 @@
 /public/vendor/phet/*.html -text
+/scripts/*.sh text eol=lf
